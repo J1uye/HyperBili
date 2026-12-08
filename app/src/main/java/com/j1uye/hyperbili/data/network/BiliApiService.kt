@@ -220,7 +220,7 @@ class BiliApiService(
                     viewCount = stat?.long("view") ?: 0L,
                     danmakuCount = stat?.long("danmaku") ?: 0L
                 )
-            }
+            }.distinctBy { it.bvid }
             videos.takeIf { it.isNotEmpty() }
         }.getOrNull()
 
@@ -230,9 +230,105 @@ class BiliApiService(
             FeedResult(
                 items = DemoFeedFixtures.demoVideos,
                 isDemoFallback = true,
-                notice = "当前展示离线/兜底演示流（可在设置中扫码登录或下拉重试 B 站推荐）"
+                notice = "当前展示离线/兜底演示流（可在「我的」扫码登录或下拉重试 B 站推荐）"
             )
         }
+    }
+
+    private fun parseStandardVideoItem(item: JsonObject): VideoCardItem? {
+        val bvid = item.str("bvid")
+        val title = item.str("title")
+        if (bvid.isBlank() || title.isBlank()) return null
+        val owner = item.obj("owner")
+        val stat = item.obj("stat")
+        return VideoCardItem(
+            bvid = bvid,
+            aid = item.long("aid").takeIf { it > 0L } ?: item.long("id"),
+            cid = item.long("cid"),
+            title = title,
+            coverUrl = normalizeHttpsUrl(item.str("pic")),
+            authorName = owner?.str("name").orEmpty().ifBlank { "UP主" },
+            authorFace = normalizeHttpsUrl(owner?.str("face")),
+            durationSec = item.int("duration"),
+            viewCount = stat?.long("view") ?: 0L,
+            danmakuCount = stat?.long("danmaku") ?: 0L
+        )
+    }
+
+    suspend fun fetchPopularFeed(page: Int = 1): FeedResult {
+        ensureBuvid()
+        val result = runCatching {
+            val root = getJson(
+                "https://api.bilibili.com/x/web-interface/popular",
+                mapOf("pn" to page.toString(), "ps" to "20")
+            ) ?: return@runCatching null
+            if (root.int("code", -1) != 0) return@runCatching null
+            val list = root.obj("data")?.arr("list") ?: return@runCatching null
+            val videos = list.mapNotNull { elem ->
+                (elem as? JsonObject)?.let(::parseStandardVideoItem)
+            }.distinctBy { it.bvid }
+            videos.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+
+        return if (result != null) {
+            FeedResult(items = result, isDemoFallback = false)
+        } else {
+            FeedResult(
+                items = DemoFeedFixtures.demoVideos.reversed(),
+                isDemoFallback = true,
+                notice = "热门列表暂不可用，当前展示演示内容"
+            )
+        }
+    }
+
+    suspend fun fetchRankingFeed(): FeedResult {
+        ensureBuvid()
+        val result = runCatching {
+            val keys = fetchWbiKeys()
+            val baseParams = mapOf("rid" to "0", "type" to "all")
+            val signedParams = if (keys != null) {
+                WbiSigner.signParams(baseParams, keys.first, keys.second)
+            } else {
+                baseParams
+            }
+            val root = getJson(
+                "https://api.bilibili.com/x/web-interface/ranking/v2",
+                signedParams
+            ) ?: return@runCatching null
+            if (root.int("code", -1) != 0) return@runCatching null
+            val list = root.obj("data")?.arr("list") ?: return@runCatching null
+            val videos = list.mapNotNull { elem ->
+                (elem as? JsonObject)?.let(::parseStandardVideoItem)
+            }.distinctBy { it.bvid }
+            videos.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+
+        return if (result != null) {
+            FeedResult(items = result, isDemoFallback = false)
+        } else {
+            FeedResult(
+                items = DemoFeedFixtures.demoVideos,
+                isDemoFallback = true,
+                notice = "全站排行榜暂不可用，当前展示演示内容"
+            )
+        }
+    }
+
+    suspend fun fetchRelatedVideos(bvid: String): List<VideoCardItem> {
+        if (bvid.startsWith("DEMO")) {
+            return DemoFeedFixtures.demoVideos.filter { it.bvid != bvid }
+        }
+        return runCatching {
+            val root = getJson(
+                "https://api.bilibili.com/x/web-interface/archive/related",
+                mapOf("bvid" to bvid)
+            ) ?: return emptyList()
+            if (root.int("code", -1) != 0) return emptyList()
+            val list = root.arr("data") ?: return emptyList()
+            list.mapNotNull { elem ->
+                (elem as? JsonObject)?.let(::parseStandardVideoItem)
+            }.distinctBy { it.bvid }.take(15)
+        }.getOrDefault(emptyList())
     }
 
     suspend fun fetchVideoDetail(bvid: String): VideoDetail? {
@@ -542,7 +638,7 @@ class BiliApiService(
                     viewCount = item.long("play"),
                     danmakuCount = item.long("video_review")
                 )
-            }
+            }.distinctBy { it.bvid }
         }.getOrDefault(emptyList())
     }
 

@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -43,9 +46,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import com.j1uye.hyperbili.HyperBiliApplication
 import com.j1uye.hyperbili.data.local.AppSettingsState
 import com.j1uye.hyperbili.data.model.HotKeyword
@@ -54,6 +62,7 @@ import com.j1uye.hyperbili.ui.screens.AboutScreen
 import com.j1uye.hyperbili.ui.screens.HomeScreen
 import com.j1uye.hyperbili.ui.screens.LoginDialog
 import com.j1uye.hyperbili.ui.screens.PlayerScreen
+import com.j1uye.hyperbili.ui.screens.ProfileScreen
 import com.j1uye.hyperbili.ui.screens.SearchScreen
 import com.j1uye.hyperbili.ui.screens.SettingsScreen
 import com.j1uye.hyperbili.ui.theme.HyperBiliTheme
@@ -74,8 +83,13 @@ private enum class MainTab(
     val icon: ImageVector
 ) {
     HOME("首页", Icons.Rounded.Home),
-    SEARCH("搜索", Icons.Rounded.Search),
-    SETTINGS("设置", Icons.Rounded.Settings)
+    POPULAR("热门", Icons.Rounded.LocalFireDepartment),
+    PROFILE("我的", Icons.Rounded.Person)
+}
+
+private enum class PopularSubTab(val label: String) {
+    HOT("热门"),
+    RANKING("排行榜")
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -83,18 +97,25 @@ private enum class MainTab(
 fun HyperBiliApp(app: HyperBiliApplication) {
     val settings by app.userPreferences.settingsFlow.collectAsState(initial = AppSettingsState())
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
 
     HyperBiliTheme(
         themeModeKey = settings.themeMode,
         seedColorKey = settings.seedColorKey
     ) {
         var currentTab by remember { mutableStateOf(MainTab.HOME) }
+        var popularSubTab by remember { mutableStateOf(PopularSubTab.HOT) }
         var selectedVideo by remember { mutableStateOf<VideoCardItem?>(null) }
-        var showLoginDialog by remember { mutableStateOf(false) }
+
+        var showSearchScreen by remember { mutableStateOf(false) }
+        var showSettingsScreen by remember { mutableStateOf(false) }
         var showAboutScreen by remember { mutableStateOf(false) }
+        var showLoginDialog by remember { mutableStateOf(false) }
 
         // Hoist LazyGridStates above AnimatedContent to preserve scroll position across shared transitions
         val homeGridState = rememberLazyGridState()
+        val popularGridState = rememberLazyGridState()
+        val rankingGridState = rememberLazyGridState()
         val searchGridState = rememberLazyGridState()
 
         // Home feed state
@@ -104,12 +125,25 @@ fun HyperBiliApp(app: HyperBiliApplication) {
         var isLoadingMore by remember { mutableStateOf(false) }
         var freshIdx by remember { mutableIntStateOf(1) }
 
+        // Popular & Ranking states
+        var popularItems by remember { mutableStateOf<List<VideoCardItem>>(emptyList()) }
+        var popularNotice by remember { mutableStateOf<String?>(null) }
+        var isLoadingPopular by remember { mutableStateOf(false) }
+        var isLoadingMorePopular by remember { mutableStateOf(false) }
+        var popularPage by remember { mutableIntStateOf(1) }
+
+        var rankingItems by remember { mutableStateOf<List<VideoCardItem>>(emptyList()) }
+        var rankingNotice by remember { mutableStateOf<String?>(null) }
+        var isLoadingRanking by remember { mutableStateOf(false) }
+
         // Hoisted search state so returning from PlayerScreen preserves results & shared-element targets
         var searchQuery by remember { mutableStateOf("") }
         var searchHotKeywords by remember { mutableStateOf<List<HotKeyword>>(emptyList()) }
         var searchResults by remember { mutableStateOf<List<VideoCardItem>>(emptyList()) }
         var isSearching by remember { mutableStateOf(false) }
         var hasSearched by remember { mutableStateOf(false) }
+
+        var topBarHeightDp by remember { mutableStateOf(118.dp) }
 
         fun performSearch(target: String) {
             val trimmed = target.trim()
@@ -123,7 +157,7 @@ fun HyperBiliApp(app: HyperBiliApplication) {
             }
         }
 
-        fun refreshFeed() {
+        fun refreshHomeFeed() {
             scope.launch {
                 isLoadingFeed = true
                 freshIdx = 1
@@ -134,7 +168,7 @@ fun HyperBiliApp(app: HyperBiliApplication) {
             }
         }
 
-        fun loadMoreFeed() {
+        fun loadMoreHomeFeed() {
             if (isLoadingMore || isLoadingFeed) return
             scope.launch {
                 isLoadingMore = true
@@ -152,10 +186,59 @@ fun HyperBiliApp(app: HyperBiliApplication) {
             }
         }
 
+        fun refreshPopularFeed() {
+            scope.launch {
+                isLoadingPopular = true
+                popularPage = 1
+                val result = app.apiService.fetchPopularFeed(page = 1)
+                popularItems = result.items
+                popularNotice = result.notice
+                isLoadingPopular = false
+            }
+        }
+
+        fun loadMorePopularFeed() {
+            if (isLoadingMorePopular || isLoadingPopular) return
+            scope.launch {
+                isLoadingMorePopular = true
+                val nextPage = popularPage + 1
+                val result = app.apiService.fetchPopularFeed(page = nextPage)
+                if (!result.isDemoFallback && result.items.isNotEmpty()) {
+                    val existing = popularItems.map { it.bvid }.toSet()
+                    val appended = result.items.filter { it.bvid !in existing }
+                    if (appended.isNotEmpty()) {
+                        popularItems = popularItems + appended
+                        popularPage = nextPage
+                    }
+                }
+                isLoadingMorePopular = false
+            }
+        }
+
+        fun refreshRankingFeed() {
+            scope.launch {
+                isLoadingRanking = true
+                val result = app.apiService.fetchRankingFeed()
+                rankingItems = result.items
+                rankingNotice = result.notice
+                isLoadingRanking = false
+            }
+        }
+
         LaunchedEffect(Unit) {
-            refreshFeed()
+            refreshHomeFeed()
             if (searchHotKeywords.isEmpty()) {
                 searchHotKeywords = app.apiService.fetchHotSearch()
+            }
+        }
+
+        LaunchedEffect(currentTab, popularSubTab) {
+            if (currentTab == MainTab.POPULAR) {
+                if (popularSubTab == PopularSubTab.HOT && popularItems.isEmpty() && !isLoadingPopular) {
+                    refreshPopularFeed()
+                } else if (popularSubTab == PopularSubTab.RANKING && rankingItems.isEmpty() && !isLoadingRanking) {
+                    refreshRankingFeed()
+                }
             }
         }
 
@@ -163,8 +246,16 @@ fun HyperBiliApp(app: HyperBiliApplication) {
             selectedVideo = null
         }
 
-        BackHandler(enabled = showAboutScreen && selectedVideo == null) {
+        BackHandler(enabled = selectedVideo == null && showAboutScreen) {
             showAboutScreen = false
+        }
+
+        BackHandler(enabled = selectedVideo == null && !showAboutScreen && showSettingsScreen) {
+            showSettingsScreen = false
+        }
+
+        BackHandler(enabled = selectedVideo == null && !showAboutScreen && !showSettingsScreen && showSearchScreen) {
+            showSearchScreen = false
         }
 
         Box(
@@ -194,18 +285,67 @@ fun HyperBiliApp(app: HyperBiliApplication) {
                                 }
                             },
                             onRequireLogin = { showLoginDialog = true },
+                            onSelectRelatedVideo = { selectedVideo = it },
                             onBack = { selectedVideo = null }
                         )
                     } else if (showAboutScreen) {
                         AboutScreen(
                             onBack = { showAboutScreen = false }
                         )
+                    } else if (showSettingsScreen) {
+                        SettingsScreen(
+                            settings = settings,
+                            onSelectThemeMode = { mode ->
+                                scope.launch { app.userPreferences.setThemeMode(mode) }
+                            },
+                            onSelectSeedColor = { key ->
+                                scope.launch { app.userPreferences.setSeedColorKey(key) }
+                            },
+                            onSelectHazeStrength = { strength ->
+                                scope.launch { app.userPreferences.setHazeStrength(strength) }
+                            },
+                            onSelectQuality = { qn ->
+                                scope.launch { app.userPreferences.setPreferredQuality(qn) }
+                            },
+                            onToggleDanmaku = { enabled ->
+                                scope.launch { app.userPreferences.setDanmakuEnabled(enabled) }
+                            },
+                            onOpenLogin = { showLoginDialog = true },
+                            onLogout = {
+                                scope.launch {
+                                    app.userPreferences.logout()
+                                    app.httpClient.clearAuthCookies()
+                                }
+                            },
+                            onOpenAbout = { showAboutScreen = true },
+                            onBack = { showSettingsScreen = false }
+                        )
+                    } else if (showSearchScreen) {
+                        SearchScreen(
+                            query = searchQuery,
+                            hotKeywords = searchHotKeywords,
+                            results = searchResults,
+                            isSearching = isSearching,
+                            hasSearched = hasSearched,
+                            gridState = searchGridState,
+                            sharedTransitionScope = this@SharedTransitionLayout,
+                            animatedVisibilityScope = this@AnimatedContent,
+                            onQueryChange = { searchQuery = it },
+                            onClearSearch = {
+                                searchQuery = ""
+                                searchResults = emptyList()
+                                hasSearched = false
+                            },
+                            onSearch = { performSearch(it) },
+                            onVideoClick = { selectedVideo = it },
+                            onBack = { showSearchScreen = false }
+                        )
                     } else {
                         val hazeState = rememberHazeState()
                         val surfaceColor = MiuixTheme.colorScheme.surface
                         val blurRadiusDp = (22f * settings.hazeStrength).dp
                         val topTintAlpha = (0.72f - 0.24f * settings.hazeStrength).coerceIn(0.42f, 0.92f)
-                        val bottomTintAlpha = (0.82f - 0.22f * settings.hazeStrength).coerceIn(0.54f, 0.94f)
+                        val bottomTintAlpha = (0.80f - 0.22f * settings.hazeStrength).coerceIn(0.52f, 0.94f)
 
                         val topBarBlurStyle = remember(surfaceColor, blurRadiusDp, topTintAlpha) {
                             HazeBlurStyle {
@@ -245,55 +385,57 @@ fun HyperBiliApp(app: HyperBiliApplication) {
                                         isLoadingMore = isLoadingMore,
                                         notice = feedNotice,
                                         gridState = homeGridState,
-                                        topContentPadding = 92.dp,
-                                        bottomContentPadding = 96.dp,
+                                        topContentPadding = topBarHeightDp,
+                                        bottomContentPadding = 94.dp,
                                         sharedTransitionScope = this@SharedTransitionLayout,
                                         animatedVisibilityScope = this@AnimatedContent,
-                                        onRefresh = { refreshFeed() },
-                                        onLoadMore = { loadMoreFeed() },
-                                        onVideoClick = { selectedVideo = it }
+                                        onRefresh = { refreshHomeFeed() },
+                                        onLoadMore = { loadMoreHomeFeed() },
+                                        onVideoClick = { selectedVideo = it },
+                                        loadingText = "正在加载个性化推荐..."
                                     )
 
-                                    MainTab.SEARCH -> SearchScreen(
-                                        query = searchQuery,
-                                        hotKeywords = searchHotKeywords,
-                                        results = searchResults,
-                                        isSearching = isSearching,
-                                        hasSearched = hasSearched,
-                                        gridState = searchGridState,
-                                        topContentPadding = 92.dp,
-                                        bottomContentPadding = 96.dp,
-                                        sharedTransitionScope = this@SharedTransitionLayout,
-                                        animatedVisibilityScope = this@AnimatedContent,
-                                        onQueryChange = { searchQuery = it },
-                                        onClearSearch = {
-                                            searchQuery = ""
-                                            searchResults = emptyList()
-                                            hasSearched = false
-                                        },
-                                        onSearch = { performSearch(it) },
-                                        onVideoClick = { selectedVideo = it }
-                                    )
+                                    MainTab.POPULAR -> {
+                                        if (popularSubTab == PopularSubTab.HOT) {
+                                            HomeScreen(
+                                                items = popularItems,
+                                                isLoading = isLoadingPopular,
+                                                isLoadingMore = isLoadingMorePopular,
+                                                notice = popularNotice,
+                                                gridState = popularGridState,
+                                                topContentPadding = topBarHeightDp,
+                                                bottomContentPadding = 94.dp,
+                                                sharedTransitionScope = this@SharedTransitionLayout,
+                                                animatedVisibilityScope = this@AnimatedContent,
+                                                onRefresh = { refreshPopularFeed() },
+                                                onLoadMore = { loadMorePopularFeed() },
+                                                onVideoClick = { selectedVideo = it },
+                                                loadingText = "正在加载全站热门..."
+                                            )
+                                        } else {
+                                            HomeScreen(
+                                                items = rankingItems,
+                                                isLoading = isLoadingRanking,
+                                                isLoadingMore = false,
+                                                notice = rankingNotice,
+                                                gridState = rankingGridState,
+                                                topContentPadding = topBarHeightDp,
+                                                bottomContentPadding = 94.dp,
+                                                sharedTransitionScope = this@SharedTransitionLayout,
+                                                animatedVisibilityScope = this@AnimatedContent,
+                                                onRefresh = { refreshRankingFeed() },
+                                                onLoadMore = {},
+                                                onVideoClick = { selectedVideo = it },
+                                                enablePagination = false,
+                                                loadingText = "正在加载全站排行榜..."
+                                            )
+                                        }
+                                    }
 
-                                    MainTab.SETTINGS -> SettingsScreen(
+                                    MainTab.PROFILE -> ProfileScreen(
                                         settings = settings,
-                                        topContentPadding = 92.dp,
-                                        bottomContentPadding = 96.dp,
-                                        onSelectThemeMode = { mode ->
-                                            scope.launch { app.userPreferences.setThemeMode(mode) }
-                                        },
-                                        onSelectSeedColor = { key ->
-                                            scope.launch { app.userPreferences.setSeedColorKey(key) }
-                                        },
-                                        onSelectHazeStrength = { strength ->
-                                            scope.launch { app.userPreferences.setHazeStrength(strength) }
-                                        },
-                                        onSelectQuality = { qn ->
-                                            scope.launch { app.userPreferences.setPreferredQuality(qn) }
-                                        },
-                                        onToggleDanmaku = { enabled ->
-                                            scope.launch { app.userPreferences.setDanmakuEnabled(enabled) }
-                                        },
+                                        topContentPadding = topBarHeightDp,
+                                        bottomContentPadding = 94.dp,
                                         onOpenLogin = { showLoginDialog = true },
                                         onLogout = {
                                             scope.launch {
@@ -301,16 +443,21 @@ fun HyperBiliApp(app: HyperBiliApplication) {
                                                 app.httpClient.clearAuthCookies()
                                             }
                                         },
+                                        onOpenSettings = { showSettingsScreen = true },
                                         onOpenAbout = { showAboutScreen = true }
                                     )
                                 }
                             }
 
-                            // Progressive Haze Top Bar
+                            // Progressive Haze Top Bar (BiliPai-style: Avatar + Search Capsule + Refresh + Channel Pills)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .align(Alignment.TopCenter)
+                                    .onSizeChanged { size ->
+                                        val measured = with(density) { size.height.toDp() }
+                                        if (measured > 40.dp) topBarHeightDp = measured
+                                    }
                                     .then(
                                         if (settings.hazeStrength > 0.01f) {
                                             Modifier.hazeBlur(
@@ -322,45 +469,169 @@ fun HyperBiliApp(app: HyperBiliApplication) {
                                         }
                                     )
                                     .statusBarsPadding()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = when (currentTab) {
-                                            MainTab.HOME -> "HyperBili"
-                                            MainTab.SEARCH -> "探索搜索"
-                                            MainTab.SETTINGS -> "我的与设置"
-                                        },
-                                        fontSize = 22.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MiuixTheme.colorScheme.onSurface
-                                    )
-
-                                    if (currentTab == MainTab.HOME) {
+                                if (currentTab == MainTab.PROFILE) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "我的",
+                                            fontSize = 22.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MiuixTheme.colorScheme.onSurface
+                                        )
                                         Box(
                                             modifier = Modifier
                                                 .size(36.dp)
                                                 .clip(CircleShape)
-                                                .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.7f))
-                                                .clickable { refreshFeed() },
+                                                .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
+                                                .clickable { showSettingsScreen = true },
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Refresh,
-                                                contentDescription = "刷新推荐",
+                                                imageVector = Icons.Rounded.Settings,
+                                                contentDescription = "打开设置",
                                                 tint = MiuixTheme.colorScheme.onSurface,
                                                 modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            // Avatar entry
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.14f))
+                                                    .clickable {
+                                                        if (settings.isLoggedIn) {
+                                                            currentTab = MainTab.PROFILE
+                                                        } else {
+                                                            showLoginDialog = true
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (settings.isLoggedIn && settings.faceUrl.isNotBlank()) {
+                                                    AsyncImage(
+                                                        model = settings.faceUrl,
+                                                        contentDescription = settings.uname,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Person,
+                                                        contentDescription = "账号登录",
+                                                        tint = MiuixTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(19.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            // Clickable search capsule
+                                            val searchHint = searchHotKeywords.firstOrNull()?.showName
+                                                ?.let { "热搜：$it" }
+                                                ?: "搜索视频、UP 主或 BV 号"
+                                            Row(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(36.dp)
+                                                    .clip(RoundedCornerShape(18.dp))
+                                                    .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
+                                                    .border(
+                                                        width = 0.6.dp,
+                                                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                                                        shape = RoundedCornerShape(18.dp)
+                                                    )
+                                                    .clickable { showSearchScreen = true }
+                                                    .padding(horizontal = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Search,
+                                                    contentDescription = "搜索",
+                                                    tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = searchHint,
+                                                    fontSize = 12.sp,
+                                                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+
+                                            // Refresh action
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f))
+                                                    .clickable {
+                                                        when {
+                                                            currentTab == MainTab.HOME -> refreshHomeFeed()
+                                                            popularSubTab == PopularSubTab.HOT -> refreshPopularFeed()
+                                                            else -> refreshRankingFeed()
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Refresh,
+                                                    contentDescription = "刷新",
+                                                    tint = MiuixTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+
+                                        // Channel pills synced cleanly with bottom MainTab + PopularSubTab
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            ChannelPill(
+                                                label = "推荐",
+                                                selected = currentTab == MainTab.HOME,
+                                                onClick = { currentTab = MainTab.HOME }
+                                            )
+                                            ChannelPill(
+                                                label = "热门",
+                                                selected = currentTab == MainTab.POPULAR && popularSubTab == PopularSubTab.HOT,
+                                                onClick = {
+                                                    popularSubTab = PopularSubTab.HOT
+                                                    currentTab = MainTab.POPULAR
+                                                }
+                                            )
+                                            ChannelPill(
+                                                label = "排行榜",
+                                                selected = currentTab == MainTab.POPULAR && popularSubTab == PopularSubTab.RANKING,
+                                                onClick = {
+                                                    popularSubTab = PopularSubTab.RANKING
+                                                    currentTab = MainTab.POPULAR
+                                                }
                                             )
                                         }
                                     }
                                 }
                             }
 
-                            // Floating Capsule Bottom Navigation Bar with Haze Blur
+                            // Floating Liquid Glass Capsule Bottom Navigation Bar (3 Primary Tabs)
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
@@ -376,6 +647,11 @@ fun HyperBiliApp(app: HyperBiliApplication) {
                                         } else {
                                             Modifier.background(surfaceColor.copy(alpha = 0.95f))
                                         }
+                                    )
+                                    .border(
+                                        width = 0.75.dp,
+                                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                                        shape = RoundedCornerShape(30.dp)
                                     )
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
@@ -433,10 +709,44 @@ fun HyperBiliApp(app: HyperBiliApplication) {
                     onDismiss = { showLoginDialog = false },
                     onLoginSuccess = {
                         showLoginDialog = false
-                        refreshFeed()
+                        refreshHomeFeed()
                     }
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ChannelPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val bgColor = if (selected) {
+        MiuixTheme.colorScheme.primary.copy(alpha = 0.16f)
+    } else {
+        MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.52f)
+    }
+    val textColor = if (selected) {
+        MiuixTheme.colorScheme.primary
+    } else {
+        MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+    }
+
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(bgColor)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = textColor
+        )
     }
 }

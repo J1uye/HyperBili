@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.j1uye.hyperbili.BuildConfig
+import com.j1uye.hyperbili.ui.transition.SharedViewKitCompat
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -47,31 +48,64 @@ private data class OpenSourceCredit(
     val url: String
 )
 
-private val REQUIRED_CREDITS = listOf(
+private val USED_OPEN_SOURCE_LIBS = listOf(
     OpenSourceCredit(
         name = "compose-miuix-ui/miuix",
-        description = "HyperOS 澎湃 UI 组件库",
+        description = "HyperOS 澎湃 UI 组件与偏好设置库（v0.9.3）",
         url = "https://github.com/compose-miuix-ui/miuix"
     ),
     OpenSourceCredit(
         name = "chrisbanes/haze",
-        description = "实时背景渐进模糊与磨砂材质",
+        description = "实时背景渐进模糊与液态玻璃材质（v2.2.0）",
         url = "https://github.com/chrisbanes/haze"
     ),
     OpenSourceCredit(
-        name = "bilibili-API-collect",
-        description = "B 站公开接口文档",
-        url = "https://github.com/SocialSisterYi/bilibili-API-collect"
+        name = "androidx/media",
+        description = "AndroidX Media3 (ExoPlayer) 音画播放与 DASH 支持",
+        url = "https://github.com/androidx/media"
     ),
     OpenSourceCredit(
+        name = "coil-kt/coil",
+        description = "Coil 3 异步图片加载与 OkHttp 缓存管线",
+        url = "https://github.com/coil-kt/coil"
+    ),
+    OpenSourceCredit(
+        name = "square/okhttp",
+        description = "OkHttp 5 网络传输与 Cookie/Header 拦截管理",
+        url = "https://github.com/square/okhttp"
+    ),
+    OpenSourceCredit(
+        name = "Kotlin/kotlinx.serialization & coroutines",
+        description = "Kotlinx JSON 序列化与协程异步调度框架",
+        url = "https://github.com/Kotlin/kotlinx.serialization"
+    ),
+    OpenSourceCredit(
+        name = "zxing/zxing",
+        description = "本地扫码登录二维码生成核心库",
+        url = "https://github.com/zxing/zxing"
+    )
+)
+
+private val REFERENCE_CREDITS = listOf(
+    OpenSourceCredit(
         name = "jay3-yy/BiliPai",
-        description = "一镜到底交互体验与纯净客户端灵感参考",
+        description = "一镜到底交互体验、纯净界面分布与液态玻璃灵感参考",
         url = "https://github.com/jay3-yy/BiliPai"
     ),
     OpenSourceCredit(
         name = "bggRGjQaUbCoE/PiliPlus",
         description = "功能设计与部分接口思路参考",
         url = "https://github.com/bggRGjQaUbCoE/PiliPlus"
+    ),
+    OpenSourceCredit(
+        name = "SocialSisterYi/bilibili-API-collect",
+        description = "B 站公开接口与 WBI 签名规范文档",
+        url = "https://github.com/SocialSisterYi/bilibili-API-collect"
+    ),
+    OpenSourceCredit(
+        name = "itgsa_sharedviewkit/SharedViewDemo",
+        description = "金标联盟 SharedView Kit 一镜到底动画规范与兼容标准参考",
+        url = "https://gitee.com/itgsa_sharedviewkit/SharedViewDemo"
     )
 )
 
@@ -161,22 +195,46 @@ fun AboutScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "澎湃设计语言 · Haze 实时渐进模糊 · 原生一镜到底播放体验",
+                            text = "澎湃设计语言 · 液态玻璃模糊 · SharedView 一镜到底",
                             fontSize = 12.sp,
                             color = MiuixTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = SharedViewKitCompat.statusSummary(),
+                            fontSize = 11.sp,
+                            color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                         )
                     }
                 }
             }
 
             item {
-                SmallTitle(text = "开源致谢与参考")
+                SmallTitle(text = "使用的核心开源库")
             }
 
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        REQUIRED_CREDITS.forEach { credit ->
+                        USED_OPEN_SOURCE_LIBS.forEach { credit ->
+                            ArrowPreference(
+                                title = credit.name,
+                                summary = credit.description,
+                                onClick = { openExternalUrl(context, credit.url) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                SmallTitle(text = "参考项目与开源致谢")
+            }
+
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        REFERENCE_CREDITS.forEach { credit ->
                             ArrowPreference(
                                 title = credit.name,
                                 summary = credit.description,
