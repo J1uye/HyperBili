@@ -85,22 +85,55 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleDebug assembleRelease --stacktrace --no-daemon
 
+      - name: Prepare Release APKs
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            RELEASE_TAG="$GITHUB_REF_NAME"
+            IS_PRERELEASE="false"
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_TAG" ]; then
+            RELEASE_TAG="$INPUT_TAG"
+            IS_PRERELEASE="false"
+          else
+            RELEASE_TAG="latest"
+            IS_PRERELEASE="true"
+          fi
+
+          mkdir -p dist
+          RELEASE_APK=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)
+          DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
+
+          if [ -z "$RELEASE_APK" ]; then
+            echo "Release APK not found!" >&2
+            exit 1
+          fi
+          cp -f "$RELEASE_APK" "dist/HyperBili-${RELEASE_TAG}.apk"
+
+          if [ -n "$DEBUG_APK" ]; then
+            cp -f "$DEBUG_APK" "dist/HyperBili-${RELEASE_TAG}-debug.apk"
+          fi
+
+          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+          echo "IS_PRERELEASE=$IS_PRERELEASE" >> "$GITHUB_ENV"
+          ls -la dist
+
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: HyperBili-APKs
-          path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
+          path: dist/*.apk
           if-no-files-found: error
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
-          name: HyperBili ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
-          body: ${{ inputs.release_notes != '' && inputs.release_notes || 'HyperBili Android APK 自动构建发布。' }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.IS_PRERELEASE == 'true' && 'HyperBili 最新测试版 (latest)' || format('HyperBili {0}', env.RELEASE_TAG) }}
+          prerelease: ${{ env.IS_PRERELEASE == 'true' }}
+          body: ${{ (github.event_name == 'workflow_dispatch' && inputs.release_notes != '') && inputs.release_notes || (env.IS_PRERELEASE == 'true' && '每次推送到 main 分支自动构建的最新预览 APK，直接下载 HyperBili-latest.apk 即可安装。' || 'HyperBili Android APK 自动构建发布。') }}
           files: |
-            app/build/outputs/apk/release/*.apk
-            app/build/outputs/apk/debug/*.apk
+            dist/HyperBili-${{ env.RELEASE_TAG }}.apk
+            dist/HyperBili-${{ env.RELEASE_TAG }}-debug.apk
